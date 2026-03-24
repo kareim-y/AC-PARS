@@ -1,0 +1,90 @@
+# ======================
+# Environment & Secrets
+# ======================
+.env
+.env.*
+*.pem
+*.key
+.gitignore
+
+# ======================
+# Python
+# ======================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+cipo_scrapper.py
+
+# ======================
+# Virtual environments
+# ======================
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# ======================
+# Database
+# ======================
+patents.db
+patents.db-shm
+patents.db-wal
+
+# ======================
+# Saved API responses & payloads
+# ======================
+uspto_saved_json/
+Literature Review/
+.claude/
+INSTRUCTIONS.md
+CLAUDE.md
+=1.12.0
+
+# ======================
+# Bulk XML downloads (large temp files)
+# ======================
+*.zip
+*.xml
+
+# ======================
+# Scraper output CSVs
+# ======================
+methane_runs/
+*.csv
+
+# ======================
+# Filter definitions (user-generated, not source)
+# ======================
+filter_definitions.json
+
+# ======================
+# OS & editor noise
+# ======================
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# ======================
+# Jupyter
+# ======================
+.ipynb_checkpoints/
+*.ipynb
+
+# ======================
+# Streamlit
+# ======================
+.streamlit/secrets.toml

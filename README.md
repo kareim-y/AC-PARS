@@ -1,4 +1,4 @@
-# UC-PARS — US Canada Patent Analysis and Retrieval System
+# UC-PARS - US Canada Patent Analysis and Retrieval System
 
 <!-- ![Schulich School of Engineering](schulich-engineering.png) -->
 
@@ -18,18 +18,18 @@ While designed for GHG research, the pipeline is general-purpose and can be re-t
 
 ## Features
 
-| Stage                              | Page                      | Status         |
-| ---------------------------------- | ------------------------- | -------------- |
-| 1A — USPTO Metadata Search         | `1_USPTO_Metadata_Search` | ✅ Complete    |
-| 1B — USPTO Bulk Full-Text Download | `2_Bulk_Text_Download`    | ✅ Complete    |
-| 1C — CIPO Scraper                  | `3_CIPO_Launcher`         | ✅ Complete    |
-| 1D — Database Manager              | `4_Database_Manager`      | ✅ Complete    |
-| 2 — Preliminary Filtering          | `5_Filtering`             | ✅ Complete    |
-| 3A — LLM Classification Setup      | `6_AI_Classification`     | ✅ Complete    |
-| 3B — LLM Classification Preview    | `6_AI_Classification`     | ✅ Complete    |
-| 3C — Batch Classification          | `6_AI_Classification`     | 🔲 In Progress |
-| 3D — Validation                    | `6_AI_Classification`     | 🔲 In Progress |
-| 4 — Trend Analysis & Visualisation | `7_Trend_Analysis`        | 🔲 Planned     |
+| Stage                              | Page                      | Status      |
+| ---------------------------------- | ------------------------- | ----------- |
+| 1A — USPTO Metadata Search         | `1_USPTO_Metadata_Search` | Complete    |
+| 1B — USPTO Bulk Full-Text Download | `2_Bulk_Text_Download`    | Complete    |
+| 1C — CIPO Scraper                  | `3_CIPO_Launcher`         | Complete    |
+| 1D — Database Manager              | `4_Database_Manager`      | Complete    |
+| 2 — Preliminary Filtering          | `5_Filtering`             | Complete    |
+| 3A — LLM Classification Setup      | `6_AI_Classification`     | Complete    |
+| 3B — LLM Classification Preview    | `6_AI_Classification`     | Complete    |
+| 3C — Batch Classification          | `6_AI_Classification`     | In Progress |
+| 3D — Validation                    | `6_AI_Classification`     | In Progress |
+| 4 — Trend Analysis & Visualisation | `7_Trend_Analysis`        | In Progress |
 
 ---
 
@@ -45,7 +45,7 @@ UC-PARS/
 ├── patents.db                     # SQLite database (auto-created)
 ├── filter_definitions.json        # Saved filter definitions (auto-created)
 │
-├── pages/
+├── streamlit_pages/
 │   ├── 1_USPTO_Metadata_Search.py # Stage 1A — USPTO API search UI
 │   ├── 2_Bulk_Text_Download.py    # Stage 1B — USPTO bulk XML download & parse
 │   ├── 3_CIPO_Launcher.py         # Stage 1C — CIPO scraper wrapper
