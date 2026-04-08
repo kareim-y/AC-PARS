@@ -1,5 +1,5 @@
 """
-pages/4_Database_Manager.py
+streamlit_pages/4_Database_Manager.py
 
 View, import, export, and manage the shared patents database.
 """
@@ -17,6 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import db
 
 st.set_page_config(page_title="Database Manager", layout="wide")
+
+import utils
+utils.apply_design()
 
 _LOGO = Path(__file__).resolve().parents[1] / "schulich-engineering.png"
 if _LOGO.exists():
@@ -42,8 +45,11 @@ with st.sidebar:
 # ========
 # Main UI
 # ========
-st.title("Database Manager")
-st.caption("View, filter, import, and export the shared `patents.db`.")
+utils.page_header(
+    "Database Manager",
+    subtitle="Browse, import, export and manage all patent records in the shared patents.db SQLite database.",
+    stage="Stage 1D",
+)
 
 st.divider()
 
@@ -56,7 +62,7 @@ if df_all.empty:
     st.info("Database is empty. Use the USPTO Metadata Search, Bulk Text Download, or CIPO Scraper pages to populate it.")
 else:
     # Filter controls
-    col_src, col_text_only, col_classified_only, col_search = st.columns([1, 1, 1, 3])
+    col_src, col_text_only, col_classified_only, col_validated_only, col_search = st.columns([1, 1, 1, 1, 3])
     with col_src:
         sources = ["All"] + sorted(df_all["source"].dropna().unique().tolist())
         src_filter = st.selectbox("Source", options=sources)
@@ -64,6 +70,8 @@ else:
         text_only = st.checkbox("Has full text", value=False)
     with col_classified_only:
         classified_only = st.checkbox("Classified only", value=False)
+    with col_validated_only:
+        validated_only = st.checkbox("Validated only", value=False)
     with col_search:
         search_q = st.text_input("Search title / applicant", placeholder="keyword…")
 
@@ -74,6 +82,8 @@ else:
         df_view = df_view[df_view["abstract"].notna() & (df_view["abstract"] != "")]
     if classified_only:
         df_view = df_view[df_view["ghg_type"].notna() & (df_view["ghg_type"] != "")]
+    if validated_only and "validated" in df_view.columns:
+        df_view = df_view[df_view["validated"].astype(str).isin(["1", "True", "true", "1.0"])]
     if search_q.strip():
         q = search_q.strip().lower()
         mask = (
@@ -87,10 +97,18 @@ else:
     # Display columns: show the most useful ones by default
     display_cols = [
         "patent_id", "title", "source", "filing_date", "grant_date",
-        "status", "applicant", "ghg_type", "sector",
+        "status", "applicant", "pct_number", "ghg_type", "sector", "subset_tag", "validated",
     ]
     display_cols = [c for c in display_cols if c in df_view.columns]
-    st.dataframe(df_view[display_cols], use_container_width=True, hide_index=True)
+
+    # Format validated as a readable label
+    df_display = df_view[display_cols].copy()
+    if "validated" in df_display.columns:
+        df_display["validated"] = df_display["validated"].apply(
+            lambda v: "Yes" if str(v) in ("1", "1.0", "True", "true") else ""
+        )
+
+    st.dataframe(df_display, use_container_width=True, hide_index=True)
 
     with st.expander("View full record"):
         patent_ids = df_view["patent_id"].tolist()
@@ -124,7 +142,7 @@ imp_tab1, imp_tab2, imp_tab3 = st.tabs(["Import CIPO CSV", "Import USPTO CSV", "
 
 with imp_tab1:
     st.caption(
-        "Import a CSV produced by `cpo_mainv2.py`. "
+        "Import a CSV produced by `cipo_scrapper.py`. "
         "Columns are mapped automatically. Existing patents are updated, not duplicated."
     )
     cipo_file = st.file_uploader("CIPO CSV file", type=["csv"], key="imp_cipo")

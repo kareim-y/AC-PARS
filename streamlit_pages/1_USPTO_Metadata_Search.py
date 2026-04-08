@@ -1,8 +1,13 @@
 import json
+import os
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from dotenv import load_dotenv
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 import pandas as pd
 import requests
@@ -16,6 +21,11 @@ SAVE_DIR = Path("uspto_saved_json")
 SAVE_DIR.mkdir(exist_ok=True)
 
 st.set_page_config(page_title="USPTO Metadata Search", layout="wide")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import db
+import utils
+utils.apply_design()
 
 _LOGO = Path(__file__).resolve().parents[1] / "schulich-engineering.png"
 if _LOGO.exists():
@@ -157,7 +167,9 @@ def init_session_state() -> None:
             "Filing Date",
             "Grant Date",
             "First Inventor Name",
+            "Inventors",
             "First Applicant",
+            "Application Status",
             "CPC Classifications",
             "Application Type",
             "Publication Date",
@@ -171,8 +183,13 @@ def init_session_state() -> None:
         "format": "json",
         "last_results": None,
         "last_total": 0,
+        "last_results_saved": False,
         "ghg_template": "Custom",
-        "api_key": "",
+        "api_key": os.getenv("USPTO_API_KEY", ""),
+        "endpoint": DEFAULT_ENDPOINT,
+        "timeout_seconds": 60,
+        "max_results": 5000,
+        "extra_headers_text": "{}",
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -337,12 +354,12 @@ init_session_state()
 
 with st.sidebar:
     st.header("API Settings")
-    endpoint = st.text_input("Endpoint", value=DEFAULT_ENDPOINT)
+    endpoint = st.text_input("Endpoint", key="endpoint")
     timeout_seconds = st.number_input(
-        "Timeout (seconds)", min_value=10, max_value=300, value=60, step=5
+        "Timeout (seconds)", min_value=10, max_value=300, step=5, key="timeout_seconds"
     )
     max_results = st.number_input(
-        "Max Results (pagination cap)", min_value=1, max_value=10000, value=500, step=25
+        "Max Results (pagination cap)", min_value=1, max_value=10000, step=25, key="max_results"
     )
 
     st.markdown("---")
@@ -370,8 +387,8 @@ with st.sidebar:
     st.markdown("### Additional Headers (optional)")
     extra_headers_text = st.text_area(
         "Headers JSON",
-        value="{}",
         height=80,
+        key="extra_headers_text",
         help='Extra headers as JSON, e.g. {"X-Custom-Header": "value"}',
     )
 
@@ -390,7 +407,11 @@ with st.sidebar:
 # =================
 # UI — Main Form (full width)
 # =================
-st.title("USPTO Patent Applications Search Builder")
+utils.page_header(
+    "USPTO Metadata Search",
+    subtitle="Build and execute patent application queries against the USPTO Open Data Portal API.",
+    stage="Stage 1A",
+)
 
 if not api_key:
     st.warning(
@@ -408,6 +429,8 @@ st.text_input(
     help='Supports boolean operators, wildcards (*), and exact phrases ("..."). '
          'Examples: "methane reduction", applicationMetaData.filingDate:[2020-01-01 TO 2024-12-31]',
 )
+
+st.divider()
 
 # Filters
 st.subheader("Filters")
@@ -459,6 +482,8 @@ for i in range(st.session_state.filters_count):
                 placeholder="value1, value2, ...",
             )
 
+st.divider()
+
 # Range Filters
 st.subheader("Range Filters")
 rc1, rc2 = st.columns(2)
@@ -505,6 +530,8 @@ for i in range(st.session_state.range_filters_count):
             placeholder="YYYY-MM-DD",
         )
 
+st.divider()
+
 # Sort
 st.subheader("Sort")
 sc1, sc2 = st.columns(2)
@@ -541,6 +568,8 @@ for i in range(st.session_state.sort_count):
             index=1 if i == 0 else 0,
         )
 
+st.divider()
+
 # Response Fields
 st.subheader("Response Fields")
 field_label_options = [k for k in RESPONSE_FIELDS.keys() if k != "Custom..."]
@@ -556,6 +585,8 @@ if "Custom..." in st.session_state.get("fields_labels", []):
         key="fields_custom",
         placeholder="e.g. *Date*, *Continuity*",
     )
+
+st.divider()
 
 # ---- Pagination ----
 st.subheader("Pagination")
@@ -683,6 +714,7 @@ if run_request:
                 save_json_file(consolidated, response_path)
                 st.session_state["last_results"] = all_records
                 st.session_state["last_total"] = total_available
+                st.session_state["last_results_saved"] = False
 
                 total_str = f" of {total_available} available" if total_available else ""
                 st.success(
@@ -696,13 +728,30 @@ if run_request:
                     st.subheader("Results Preview")
                     st.dataframe(df, use_container_width=True)
 
-                    csv_bytes = df.to_csv(index=False).encode("utf-8")
-                    st.download_button(
-                        "Download Results as CSV",
-                        data=csv_bytes,
-                        file_name=f"{stamp}_results.csv",
-                        mime="text/csv",
-                    )
+                    act_col1, act_col2 = st.columns(2)
+
+                    with act_col1:
+                        csv_bytes = df.to_csv(index=False).encode("utf-8")
+                        st.download_button(
+                            "Download Results as CSV",
+                            data=csv_bytes,
+                            file_name=f"{stamp}_results.csv",
+                            mime="text/csv",
+                        )
+
+                    with act_col2:
+                        if st.session_state.get("last_results_saved"):
+                            st.success(f"Saved to database.")
+                        else:
+                            if st.button("Save Metadata to Database", type="primary", key="save_db_fresh"):
+                                try:
+                                    db.init_db()
+                                    n = db.insert_metadata(all_records, source="USPTO")
+                                    st.session_state["last_results_saved"] = True
+                                    st.success(f"Saved **{n}** patent records to the database.")
+                                    st.rerun()
+                                except Exception as exc:
+                                    st.error(f"Database write failed: {exc}")
                 else:
                     st.info("No records returned. Try adjusting your query or filters.")
 
@@ -713,16 +762,35 @@ if run_request:
 # Show previous results if available
 elif st.session_state.get("last_results"):
     st.subheader("Previous Results")
-    df = flatten_results(st.session_state["last_results"])
+    prev_records = st.session_state["last_results"]
+    df = flatten_results(prev_records)
     st.caption(
-        f"{len(st.session_state['last_results'])} records loaded "
+        f"{len(prev_records)} records loaded "
         f"(total available: {st.session_state.get('last_total', '?')})"
     )
     st.dataframe(df, use_container_width=True)
-    csv_bytes = df.to_csv(index=False).encode("utf-8")
-    st.download_button(
-        "Download Results as CSV",
-        data=csv_bytes,
-        file_name="results.csv",
-        mime="text/csv",
-    )
+
+    prev_col1, prev_col2 = st.columns(2)
+
+    with prev_col1:
+        csv_bytes = df.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            "Download Results as CSV",
+            data=csv_bytes,
+            file_name="results.csv",
+            mime="text/csv",
+        )
+
+    with prev_col2:
+        if st.session_state.get("last_results_saved"):
+            st.success("Saved to database.")
+        else:
+            if st.button("Save Metadata to Database", type="primary", key="save_db_prev"):
+                try:
+                    db.init_db()
+                    n = db.insert_metadata(prev_records, source="USPTO")
+                    st.session_state["last_results_saved"] = True
+                    st.success(f"Saved **{n}** patent records to the database.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Database write failed: {exc}")

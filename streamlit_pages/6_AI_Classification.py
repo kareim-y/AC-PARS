@@ -1,20 +1,22 @@
 """
-pages/6_AI_Classification.py — Stage 3: AI-Based Classification
+streamlit_pages/6_AI_Classification.py — Stage 3: AI-Based Classification
 
-3A  OpenAI setup (API key, model selector, connection test)  ← COMPLETE
-3B  Classification prompt & single-patent preview             ← COMPLETE
-3C  Batch processing with progress + pause/resume             ← STUB
-3D  Validation sample & accuracy display                      ← STUB
+3A  OpenAI setup (API key, model selector, connection test)  -  COMPLETE
+3B  Classification prompt & single-patent preview            -  COMPLETE
+3C  Batch processing with progress + pause/resume            -  COMPLETE
+3D  Validation sample & accuracy display                     -  COMPLETE
 """
 
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 import streamlit as st
 from dotenv import load_dotenv
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import db
@@ -24,16 +26,21 @@ import db
 # ============
 st.set_page_config(page_title="AI Classification", layout="wide")
 
+import utils
+utils.apply_design()
+
 _LOGO = Path(__file__).resolve().parents[1] / "schulich-engineering.png"
 if _LOGO.exists():
     st.sidebar.image(str(_LOGO), use_container_width=True)
-
-load_dotenv()
 
 # ============
 # Available models (newest-first; add/remove as OpenAI releases updates)
 # ============
 AVAILABLE_MODELS = [
+    "gpt-5",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+    "gpt-5.4-nano",
     "gpt-4o",
     "gpt-4o-mini",
     "gpt-4-turbo",
@@ -42,15 +49,41 @@ AVAILABLE_MODELS = [
 ]
 DEFAULT_MODEL = "gpt-4o"
 
+DEFAULT_SYSTEM_PROMPT = (
+    "You are an expert patent analyst specialising in greenhouse gas (GHG) "
+    "mitigation technologies. Classify the patent provided by the user and "
+    "respond ONLY with a valid JSON object — no explanation, no markdown fences."
+)
+
+DEFAULT_USER_TEMPLATE = """\
+Given this patent:
+Title: {title}
+Abstract: {abstract}
+Claims: {claims}
+
+Respond ONLY with JSON:
+{{
+  "summary": "2-3 sentence plain-English summary",
+  "ghg_type": "CO2 | CH4 | N2O | HFC | Multiple | Other | Unclear",
+  "mitigation_mechanism": "capture | avoidance | conversion | substitution | treatment | monitoring | other",
+  "sector": "oil_and_gas | agriculture | power_generation | waste | industrial | transportation | other",
+  "confidence": "high | medium | low"
+}}"""
+
 # ============
 # Session state defaults
 # ============
-if "openai_verified" not in st.session_state:
-    st.session_state["openai_verified"] = False
-if "openai_model" not in st.session_state:
-    st.session_state["openai_model"] = DEFAULT_MODEL
-if "openai_client" not in st.session_state:
-    st.session_state["openai_client"] = None
+for _k, _v in [
+    ("openai_verified",     False),
+    ("openai_model",        DEFAULT_MODEL),
+    ("openai_client",       None),
+    ("openai_api_key_input", ""),
+    ("openai_temperature",  0.0),
+    ("openai_max_tokens",   400),
+    ("openai_timeout",      30),
+]:
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
 
 # ============
 # Sidebar — database stats
@@ -72,10 +105,10 @@ with st.sidebar:
 # ============
 # Main title
 # ============
-st.title("AI Classification")
-st.caption(
-    "Use OpenAI to classify each patent by GHG type, mitigation mechanism, "
-    "sector, and confidence level."
+utils.page_header(
+    "AI Classification",
+    subtitle="Use OpenAI to classify each patent by GHG type, mitigation mechanism, sector, and confidence level.",
+    stage="Stage 3",
 )
 st.divider()
 
@@ -85,15 +118,15 @@ st.divider()
 st.subheader("3A — OpenAI Setup")
 
 # API Key
-env_key = os.getenv("OPENAI_API_KEY", "")
+env_key = os.getenv("OPENAI_API_KEY", "").strip()
 key_source = "environment variable `OPENAI_API_KEY`" if env_key else "not set in environment"
 st.caption(f"API key source: {key_source}")
 
 api_key_input = st.text_input(
     "OpenAI API key",
-    value="",
     type="password",
     placeholder="sk-… (leave blank to use the environment variable)",
+    key="openai_api_key_input",
     help=(
         "Enter your OpenAI API key here to override the environment variable. "
         "The key is never stored to disk — it lives only in the current session."
@@ -132,7 +165,11 @@ if selected_model == "Custom…":
 
 with info_col:
     model_notes = {
-        "gpt-4o":       "Recommended — best accuracy, moderate cost.",
+        "gpt-5":        "Latest flagship — highest accuracy.",
+        "gpt-5.4":      "GPT-5.4 — high accuracy, latest generation.",
+        "gpt-5.4-mini": "GPT-5.4 Mini — fast and cost-efficient, great for large batches.",
+        "gpt-5.4-nano": "GPT-5.4 Nano — fastest and cheapest GPT-5 variant.",
+        "gpt-4o":       "GPT-4o — strong accuracy, moderate cost.",
         "gpt-4o-mini":  "Faster and cheaper; good for large batches.",
         "gpt-4-turbo":  "High accuracy; slightly older than gpt-4o.",
         "gpt-4":        "Stable; slower and more expensive.",
@@ -145,23 +182,21 @@ with info_col:
 with st.expander("Advanced options"):
     temperature = st.slider(
         "Temperature",
-        min_value=0.0, max_value=1.0, value=0.0, step=0.05,
+        min_value=0.0, max_value=1.0, step=0.05,
+        key="openai_temperature",
         help="0 = deterministic output (recommended for structured JSON responses).",
     )
     max_tokens = st.number_input(
         "Max tokens per response",
-        min_value=100, max_value=2000, value=400, step=50,
+        min_value=100, max_value=2000, step=50,
+        key="openai_max_tokens",
         help="Keep this low — the classification JSON is short.",
     )
     request_timeout = st.number_input(
         "Request timeout (seconds)",
-        min_value=5, max_value=120, value=30, step=5,
+        min_value=5, max_value=120, step=5,
+        key="openai_timeout",
     )
-
-# Store advanced options in session state so later sections can read them
-st.session_state["openai_temperature"] = temperature
-st.session_state["openai_max_tokens"] = int(max_tokens)
-st.session_state["openai_timeout"] = int(request_timeout)
 
 # Test connection
 st.markdown("#### Test Connection")
@@ -190,7 +225,7 @@ if test_clicked:
 
                 client = OpenAI(
                     api_key=resolved_key,
-                    timeout=int(request_timeout),
+                    timeout=int(st.session_state["openai_timeout"]),
                 )
 
                 # Minimal test: send a tiny chat completion
@@ -484,23 +519,490 @@ Respond ONLY with JSON:
 st.divider()
 
 # ============
-# Stage 3C — Batch Processing (STUB)
+# Stage 3C — Batch Processing
 # ============
 st.subheader("3C — Batch Processing")
 
 if not st.session_state["openai_verified"]:
-    st.info("Connect to OpenAI first.")
+    st.info("Complete the OpenAI Setup above and click **Test connection** to unlock this section.")
 else:
-    st.info("Stage 3C (batch processing with progress bar + pause/resume) — coming soon.")
+    # ── Session state init ──────────────────────────────────────────────────
+    for _k, _v in [
+        ("batch_patent_data", []),   # list of {patent_id, title, abstract, claims}
+        ("batch_cursor",      0),    # next index to process
+        ("batch_running",     False),
+        ("batch_paused",      False),
+        ("batch_complete",    False),
+        ("batch_ok",          0),
+        ("batch_err",         0),
+        ("batch_errors",      []),
+        ("batch_log",         []),
+    ]:
+        if _k not in st.session_state:
+            st.session_state[_k] = _v
+
+    is_running  = st.session_state["batch_running"]
+    is_paused   = st.session_state["batch_paused"]
+    is_complete = st.session_state["batch_complete"]
+    total       = len(st.session_state["batch_patent_data"])
+    cursor      = st.session_state["batch_cursor"]
+
+    # ── Batch settings ──────────────────────────────────────────────────────
+    st.markdown("#### Batch settings")
+    cfg_col1, cfg_col2, cfg_col3 = st.columns(3)
+
+    with cfg_col1:
+        batch_scope = st.selectbox(
+            "Patents to classify",
+            options=["Unclassified only", "All with full text", "Re-classify all"],
+            disabled=is_running and not is_paused,
+            help="'Unclassified only' skips patents that already have a ghg_type value.",
+        )
+    with cfg_col2:
+        batch_delay = st.slider(
+            "Delay between requests (s)",
+            min_value=0.0, max_value=5.0, value=0.5, step=0.25,
+            disabled=is_running and not is_paused,
+            help="Sleep between API calls to avoid rate-limit errors.",
+        )
+    with cfg_col3:
+        batch_limit = st.number_input(
+            "Limit (0 = all)",
+            min_value=0, max_value=50000, value=0, step=50,
+            disabled=is_running and not is_paused,
+            help="Cap the number of patents processed in this run. 0 means no cap.",
+        )
+
+    # ── Control buttons ─────────────────────────────────────────────────────
+    st.markdown("####")
+    btn_col1, btn_col2, btn_col3 = st.columns(3)
+
+    with btn_col1:
+        start_clicked = st.button(
+            "▶  Start batch",
+            type="primary",
+            disabled=is_running and not is_paused,
+        )
+    with btn_col2:
+        pause_clicked = st.button(
+            "⏸  Pause",
+            disabled=not is_running or is_paused or is_complete,
+        )
+        resume_clicked = st.button(
+            "▶  Resume",
+            disabled=not is_paused or is_complete,
+        )
+    with btn_col3:
+        stop_clicked = st.button(
+            "⏹  Stop",
+            disabled=not is_running and not is_paused,
+        )
+
+    # ── Button handlers ─────────────────────────────────────────────────────
+    if start_clicked:
+        df_all = db.get_all()
+        if batch_scope == "Unclassified only":
+            mask = (
+                df_all["abstract"].notna() & (df_all["abstract"] != "") &
+                (df_all["ghg_type"].isna() | (df_all["ghg_type"] == ""))
+            )
+        else:
+            mask = df_all["abstract"].notna() & (df_all["abstract"] != "")
+        df_batch = df_all[mask][["patent_id", "title", "abstract", "claims"]]
+        patent_data = df_batch.fillna("").to_dict("records")
+        if int(batch_limit) > 0:
+            patent_data = patent_data[:int(batch_limit)]
+
+        if not patent_data:
+            st.warning("No patents match the selected scope. Nothing to process.")
+        else:
+            st.session_state["batch_patent_data"] = patent_data
+            st.session_state["batch_cursor"]      = 0
+            st.session_state["batch_running"]     = True
+            st.session_state["batch_paused"]      = False
+            st.session_state["batch_complete"]    = False
+            st.session_state["batch_ok"]          = 0
+            st.session_state["batch_err"]         = 0
+            st.session_state["batch_errors"]      = []
+            st.session_state["batch_log"]         = []
+            st.rerun()
+
+    if pause_clicked:
+        st.session_state["batch_paused"] = True
+        st.rerun()
+
+    if resume_clicked:
+        st.session_state["batch_paused"] = False
+        st.rerun()
+
+    if stop_clicked:
+        st.session_state["batch_running"]  = False
+        st.session_state["batch_paused"]   = False
+        st.session_state["batch_complete"] = True
+        st.rerun()
+
+    # ── Progress display ────────────────────────────────────────────────────
+    total  = len(st.session_state["batch_patent_data"])
+    cursor = st.session_state["batch_cursor"]
+
+    if total > 0:
+        progress_frac = cursor / total
+        status_text   = (
+            f"{'⏸ Paused — ' if is_paused else ''}"
+            f"{cursor} / {total} processed"
+        )
+        st.progress(progress_frac, text=status_text)
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Queued",    total)
+        m2.metric("Processed", cursor)
+        m3.metric("Succeeded", st.session_state["batch_ok"])
+        m4.metric("Failed",    st.session_state["batch_err"])
+
+        if st.session_state["batch_log"]:
+            with st.expander("Processing log", expanded=is_running):
+                st.code(
+                    "\n".join(st.session_state["batch_log"][-30:]),
+                    language="",
+                )
+
+        if st.session_state["batch_errors"]:
+            with st.expander(f"Errors ({len(st.session_state['batch_errors'])})"):
+                st.code(
+                    "\n".join(st.session_state["batch_errors"][-30:]),
+                    language="",
+                )
+
+        if is_complete and not is_running:
+            ok  = st.session_state["batch_ok"]
+            err = st.session_state["batch_err"]
+            if err == 0:
+                st.success(f"Batch complete — {ok} patent(s) classified.")
+            else:
+                st.warning(
+                    f"Batch complete — {ok} succeeded, {err} failed. "
+                    "See the Errors expander for details."
+                )
+
+            # Download error log if any
+            if st.session_state["batch_errors"]:
+                err_bytes = "\n".join(st.session_state["batch_errors"]).encode()
+                st.download_button(
+                    "Download error log",
+                    data=err_bytes,
+                    file_name="batch_errors.txt",
+                    mime="text/plain",
+                )
+
+    # ── Processing loop — one patent per rerun ──────────────────────────────
+    if st.session_state["batch_running"] and not st.session_state["batch_paused"]:
+        if cursor < total:
+            patent_row    = st.session_state["batch_patent_data"][cursor]
+            patent_id     = patent_row["patent_id"]
+            classify_fn   = st.session_state.get("_classify_patent_fn")
+            client        = st.session_state["openai_client"]
+            model         = st.session_state["openai_model"]
+            temp          = st.session_state.get("openai_temperature", 0.0)
+            mtok          = st.session_state.get("openai_max_tokens", 400)
+            tout          = st.session_state.get("openai_timeout", 30)
+            sys_p         = st.session_state.get("prompt_system", DEFAULT_SYSTEM_PROMPT)
+            usr_t         = st.session_state.get("prompt_user_template", DEFAULT_USER_TEMPLATE)
+
+            tag = f"[{cursor + 1}/{total}]"
+            try:
+                result = classify_fn(
+                    patent_row, client, model,
+                    sys_p, usr_t, temp, mtok, tout,
+                )
+                db.update_classification(
+                    patent_id=patent_id,
+                    ghg_type=result.get("ghg_type", ""),
+                    mitigation_mechanism=result.get("mitigation_mechanism", ""),
+                    sector=result.get("sector", ""),
+                    summary=result.get("summary", ""),
+                    confidence=result.get("confidence", ""),
+                )
+                st.session_state["batch_ok"] += 1
+                st.session_state["batch_log"].append(
+                    f"{tag} OK   {patent_id} → "
+                    f"{result.get('ghg_type','?')} / "
+                    f"{result.get('mitigation_mechanism','?')} / "
+                    f"{result.get('sector','?')}  [{result.get('confidence','?')}]"
+                )
+            except Exception as exc:
+                err_msg = f"{tag} ERR  {patent_id} — {str(exc)[:120]}"
+                st.session_state["batch_err"] += 1
+                st.session_state["batch_log"].append(err_msg)
+                st.session_state["batch_errors"].append(err_msg)
+
+            st.session_state["batch_cursor"] = cursor + 1
+
+            if st.session_state["batch_cursor"] >= total:
+                st.session_state["batch_running"]  = False
+                st.session_state["batch_complete"] = True
+            elif batch_delay > 0:
+                time.sleep(batch_delay)
+
+            st.rerun()
+        else:
+            st.session_state["batch_running"]  = False
+            st.session_state["batch_complete"] = True
+            st.rerun()
 
 st.divider()
 
 # ============
-# Stage 3D — Validation (STUB)
+# Stage 3D — Validation
 # ============
 st.subheader("3D — Validation")
 
-if not st.session_state["openai_verified"]:
-    st.info("Connect to OpenAI first.")
+# Session state
+for _k, _v in [
+    ("val_sample",       []),
+    ("val_verdicts",     {}),   # {patent_id: {"correct": bool, "overrides": {}}}
+    ("val_saved_ids",    set()),
+]:
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
+
+df_classified = db.get_all()
+if not df_classified.empty:
+    df_classified = df_classified[
+        df_classified["ghg_type"].notna() & (df_classified["ghg_type"] != "")
+    ]
+
+if df_classified.empty:
+    st.info("No classified patents yet. Run Stage 3C first.")
 else:
-    st.info("Stage 3D (random sample review + accuracy display) — coming soon.")
+    st.caption(
+        f"**{len(df_classified)}** classified patent(s) available. "
+        "Draw a random sample, review the AI labels, mark corrections, and save them back to the database."
+    )
+
+    # ── Sample controls ──────────────────────────────────────────────────────
+    samp_col1, samp_col2, samp_col3 = st.columns([1.5, 1, 1])
+    with samp_col1:
+        sample_size = st.number_input(
+            "Sample size",
+            min_value=1,
+            max_value=min(200, len(df_classified)),
+            value=min(10, len(df_classified)),
+            step=5,
+            help="Number of randomly selected classified patents to review.",
+        )
+    with samp_col2:
+        st.markdown("<br>", unsafe_allow_html=True)
+        draw_btn = st.button("Draw Sample", type="primary", key="val_draw")
+    with samp_col3:
+        st.markdown("<br>", unsafe_allow_html=True)
+        clear_btn = st.button("Clear", key="val_clear")
+
+    if draw_btn:
+        sample_df = df_classified.sample(n=int(sample_size), random_state=None)
+        st.session_state["val_sample"]    = sample_df.fillna("").to_dict("records")
+        st.session_state["val_verdicts"]  = {}
+        st.session_state["val_saved_ids"] = set()
+        st.rerun()
+
+    if clear_btn:
+        st.session_state["val_sample"]    = []
+        st.session_state["val_verdicts"]  = {}
+        st.session_state["val_saved_ids"] = set()
+        st.rerun()
+
+    sample: list = st.session_state["val_sample"]
+
+    if not sample:
+        st.info("Click **Draw Sample** to load patents for review.")
+    else:
+        GHG_OPTIONS   = ["CO2", "CH4", "N2O", "HFC", "Multiple", "Other", "Unclear"]
+        MECH_OPTIONS  = ["capture", "avoidance", "conversion", "substitution", "treatment", "monitoring", "other"]
+        SEC_OPTIONS   = ["oil_and_gas", "agriculture", "power_generation", "waste", "industrial", "transportation", "other"]
+        CONF_OPTIONS  = ["high", "medium", "low"]
+
+        st.markdown(f"**Reviewing {len(sample)} patents** — mark each classification as correct or incorrect.")
+        st.divider()
+
+        verdicts: dict = st.session_state["val_verdicts"]
+
+        for i, pat in enumerate(sample):
+            pid    = pat["patent_id"]
+            title  = pat.get("title") or "(no title)"
+            abstr  = pat.get("abstract") or "(no abstract)"
+
+            ai_ghg   = pat.get("ghg_type", "")
+            ai_mech  = pat.get("mitigation_mechanism", "")
+            ai_sec   = pat.get("sector", "")
+            ai_conf  = pat.get("confidence", "")
+            ai_summ  = pat.get("summary", "")
+
+            saved = pid in st.session_state["val_saved_ids"]
+            verdict = verdicts.get(pid, {})
+            is_correct = verdict.get("correct", None)
+
+            header_icon = "✅" if is_correct is True else ("❌" if is_correct is False else "⬜")
+            with st.expander(f"{header_icon}  [{i+1}/{len(sample)}]  {pid} — {title[:70]}", expanded=(is_correct is None)):
+
+                # Patent text
+                st.markdown("**Abstract**")
+                st.caption(abstr[:600] + ("…" if len(abstr) > 600 else ""))
+
+                st.markdown("**AI Classification**")
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("GHG Type",   ai_ghg  or "—")
+                m2.metric("Mechanism",  ai_mech or "—")
+                m3.metric("Sector",     ai_sec  or "—")
+                m4.metric("Confidence", ai_conf or "—")
+                if ai_summ:
+                    st.caption(f"*Summary:* {ai_summ}")
+
+                # Correct / Incorrect buttons
+                btn_a, btn_b, _ = st.columns([1, 1, 4])
+                correct_clicked   = btn_a.button("Correct",   key=f"val_ok_{pid}_{i}",  type="primary")
+                incorrect_clicked = btn_b.button("Incorrect", key=f"val_bad_{pid}_{i}")
+
+                if correct_clicked:
+                    verdicts[pid] = {"correct": True, "overrides": {}}
+                    st.session_state["val_verdicts"] = verdicts
+                    st.rerun()
+
+                if incorrect_clicked:
+                    verdicts[pid] = verdicts.get(pid, {})
+                    verdicts[pid]["correct"] = False
+                    st.session_state["val_verdicts"] = verdicts
+                    st.rerun()
+
+                # If marked incorrect, show correction fields
+                if is_correct is False:
+                    st.markdown("**Corrections** *(leave unchanged if the original value is fine)*")
+                    ov = verdict.get("overrides", {})
+
+                    def _idx(opts, val):
+                        v = (val or "").strip().lower()
+                        for j, o in enumerate(opts):
+                            if o.lower() == v:
+                                return j
+                        return 0
+
+                    oc1, oc2, oc3, oc4 = st.columns(4)
+                    with oc1:
+                        new_ghg = st.selectbox("GHG Type", GHG_OPTIONS,
+                            index=_idx(GHG_OPTIONS, ov.get("ghg_type", ai_ghg)),
+                            key=f"ov_ghg_{pid}_{i}")
+                    with oc2:
+                        new_mech = st.selectbox("Mechanism", MECH_OPTIONS,
+                            index=_idx(MECH_OPTIONS, ov.get("mitigation_mechanism", ai_mech)),
+                            key=f"ov_mech_{pid}_{i}")
+                    with oc3:
+                        new_sec = st.selectbox("Sector", SEC_OPTIONS,
+                            index=_idx(SEC_OPTIONS, ov.get("sector", ai_sec)),
+                            key=f"ov_sec_{pid}_{i}")
+                    with oc4:
+                        new_conf = st.selectbox("Confidence", CONF_OPTIONS,
+                            index=_idx(CONF_OPTIONS, ov.get("confidence", ai_conf)),
+                            key=f"ov_conf_{pid}_{i}")
+
+                    new_summ = st.text_area("Summary (optional)",
+                        value=ov.get("summary", ai_summ),
+                        height=80,
+                        key=f"ov_summ_{pid}_{i}")
+
+                    if st.button("Apply corrections", key=f"val_apply_{pid}_{i}"):
+                        verdicts[pid]["overrides"] = {
+                            "ghg_type":             new_ghg,
+                            "mitigation_mechanism": new_mech,
+                            "sector":               new_sec,
+                            "confidence":           new_conf,
+                            "summary":              new_summ,
+                        }
+                        st.session_state["val_verdicts"] = verdicts
+                        st.rerun()
+
+                # Save-to-DB button (per card)
+                if is_correct is not None and not saved:
+                    if st.button("Save to database", key=f"val_save_{pid}_{i}"):
+                        try:
+                            ov = verdict.get("overrides", {})
+                            db.update_classification(
+                                patent_id=pid,
+                                ghg_type=ov.get("ghg_type", ai_ghg),
+                                mitigation_mechanism=ov.get("mitigation_mechanism", ai_mech),
+                                sector=ov.get("sector", ai_sec),
+                                summary=ov.get("summary", ai_summ),
+                                confidence=ov.get("confidence", ai_conf),
+                                validated=True,
+                            )
+                            st.session_state["val_saved_ids"].add(pid)
+                            st.success("Saved.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Save failed: {exc}")
+                elif saved:
+                    st.success("Saved to database.")
+
+        # ── Accuracy summary ─────────────────────────────────────────────────
+        reviewed = {pid: v for pid, v in verdicts.items() if v.get("correct") is not None}
+        if reviewed:
+            st.divider()
+            st.markdown("### Validation Summary")
+
+            n_reviewed = len(reviewed)
+            n_correct  = sum(1 for v in reviewed.values() if v["correct"])
+            n_incorrect = n_reviewed - n_correct
+            accuracy   = n_correct / n_reviewed * 100 if n_reviewed else 0
+
+            a1, a2, a3, a4 = st.columns(4)
+            a1.metric("Reviewed",  n_reviewed)
+            a2.metric("Correct",   n_correct)
+            a3.metric("Incorrect", n_incorrect)
+            a4.metric("Accuracy",  f"{accuracy:.0f}%")
+
+            # Per-field accuracy (only for incorrect cards where overrides differ from AI)
+            field_corrections = {"ghg_type": 0, "mitigation_mechanism": 0, "sector": 0, "confidence": 0}
+            for pid, v in reviewed.items():
+                if not v["correct"]:
+                    pat = next((p for p in sample if p["patent_id"] == pid), {})
+                    ov  = v.get("overrides", {})
+                    for fld in field_corrections:
+                        if ov.get(fld) and ov[fld] != pat.get(fld, ""):
+                            field_corrections[fld] += 1
+
+            if any(field_corrections.values()):
+                st.markdown("**Fields corrected in incorrect samples**")
+                fc1, fc2, fc3, fc4 = st.columns(4)
+                fc1.metric("GHG Type",   field_corrections["ghg_type"])
+                fc2.metric("Mechanism",  field_corrections["mitigation_mechanism"])
+                fc3.metric("Sector",     field_corrections["sector"])
+                fc4.metric("Confidence", field_corrections["confidence"])
+
+            # Bulk save all reviewed (corrected + confirmed correct)
+            unsaved_reviewed = [
+                pid for pid in reviewed
+                if pid not in st.session_state["val_saved_ids"]
+            ]
+            if unsaved_reviewed:
+                st.markdown(f"**{len(unsaved_reviewed)}** reviewed patent(s) not yet saved.")
+                if st.button("Save all reviewed to database", type="primary", key="val_save_all"):
+                    saved_count = 0
+                    for pid in unsaved_reviewed:
+                        v   = reviewed[pid]
+                        pat = next((p for p in sample if p["patent_id"] == pid), {})
+                        ov  = v.get("overrides", {})
+                        try:
+                            db.update_classification(
+                                patent_id=pid,
+                                ghg_type=ov.get("ghg_type", pat.get("ghg_type", "")),
+                                mitigation_mechanism=ov.get("mitigation_mechanism", pat.get("mitigation_mechanism", "")),
+                                sector=ov.get("sector", pat.get("sector", "")),
+                                summary=ov.get("summary", pat.get("summary", "")),
+                                confidence=ov.get("confidence", pat.get("confidence", "")),
+                                validated=True,
+                            )
+                            st.session_state["val_saved_ids"].add(pid)
+                            saved_count += 1
+                        except Exception as exc:
+                            st.error(f"Failed to save {pid}: {exc}")
+                    st.success(f"Saved {saved_count} record(s) to the database.")
+                    st.rerun()
+            else:
+                st.success("All reviewed patents saved to the database.")

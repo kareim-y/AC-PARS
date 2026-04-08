@@ -46,6 +46,8 @@ Literature Review/
 .claude/
 INSTRUCTIONS.md
 CLAUDE.md
+.agents
+skills-lock.json
 =1.12.0
 
 # ======================

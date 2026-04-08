@@ -1,5 +1,5 @@
 """
-pages/2_Bulk_Text_Download.py — Stage 1B
+streamlit_pages/2_Bulk_Text_Download.py — Stage 1B
 
 Downloads weekly USPTO patent application XML bulk files, parses them for
 patents matching a user-supplied target list, extracts full text
@@ -14,6 +14,7 @@ File sizes: ~120–215 MB each (weekly ZIPs published Thursdays)
 """
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -25,9 +26,12 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import pandas as pd
 import requests
 import streamlit as st
+from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import db
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 # ====
 # Config
@@ -38,6 +42,9 @@ DOWNLOAD_TIMEOUT = 600   # 10 min per file
 PARSE_CHUNK = 50_000     # progress callback interval (fragments)
 
 st.set_page_config(page_title="Bulk Text Download", layout="wide")
+
+import utils
+utils.apply_design()
 
 _LOGO = Path(__file__).resolve().parents[1] / "schulich-engineering.png"
 if _LOGO.exists():
@@ -374,7 +381,11 @@ def init_state() -> None:
         "bulk_target_thursdays": [],
         "bulk_loaded_records": [],
         "bulk_results": {},
-        "api_key": "",
+        "api_key": os.getenv("USPTO_API_KEY", ""),
+        "bulk_target_source": "Saved response JSON (from page 1)",
+        "bulk_file_mode": "Auto — only fetch the detected weekly files",
+        "bulk_date_from": date.today() - timedelta(days=90),
+        "bulk_date_to": date.today(),
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -408,11 +419,13 @@ with st.sidebar:
 # =======
 # Main UI
 # =======
-st.title("USPTO Bulk Text Download")
-st.caption(
-    "Load your page 1 results, automatically identify the correct weekly bulk "
-    "files from the patent dates, download and parse only those files, and save "
-    "full text (abstract, description, claims) to the database."
+utils.page_header(
+    "Bulk Text Download",
+    subtitle=(
+        "Load Stage 1A results, identify the correct weekly bulk XML files, "
+        "download and parse only matched patents, save full text to the database."
+    ),
+    stage="Stage 1B",
 )
 
 st.divider()
@@ -429,6 +442,7 @@ target_source = st.radio(
         "Enter manually",
     ],
     horizontal=True,
+    key="bulk_target_source",
 )
 
 loaded_records: List[Dict[str, Any]] = []
@@ -580,6 +594,7 @@ if target_ids and date_field_used and loaded_records:
         "File selection mode",
         ["Auto — only fetch the detected weekly files", "Manual — enter a date range"],
         horizontal=True,
+        key="bulk_file_mode",
     )
 else:
     file_mode = "Manual — enter a date range"
@@ -615,16 +630,16 @@ else:
     with col_from:
         date_from = st.date_input(
             "From",
-            value=date.today() - timedelta(days=90),
             min_value=date(2001, 1, 1),
             max_value=date.today(),
+            key="bulk_date_from",
         )
     with col_to:
         date_to = st.date_input(
             "To",
-            value=date.today(),
             min_value=date(2001, 1, 1),
             max_value=date.today(),
+            key="bulk_date_to",
         )
     fetch_btn = st.button("Fetch Available Files", type="primary", disabled=not api_key)
     if fetch_btn:

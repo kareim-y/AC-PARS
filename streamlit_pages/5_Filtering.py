@@ -1,5 +1,5 @@
 """
-pages/5_Filtering.py — Stage 2: Preliminary Filtering
+streamlit_pages/5_Filtering.py — Stage 2: Preliminary Filtering
 
 Loads patents from the database (or an uploaded CSV), applies keyword-based
 and IPC code prefix filters, lets the user create named subsets, and exports
@@ -23,6 +23,9 @@ import db
 # Page config
 # ===========
 st.set_page_config(page_title="Preliminary Filtering", layout="wide")
+
+import utils
+utils.apply_design()
 
 _LOGO = Path(__file__).resolve().parents[1] / "schulich-engineering.png"
 if _LOGO.exists():
@@ -195,12 +198,21 @@ def _delete_filter_def(name: str) -> None:
 # ============
 # Session state initialisation
 # ============
-if "filter_df" not in st.session_state:
-    st.session_state["filter_df"] = None          # working DataFrame
-if "filter_results" not in st.session_state:
-    st.session_state["filter_results"] = {}        # name → filtered DataFrame
-if "data_source" not in st.session_state:
-    st.session_state["data_source"] = "database"
+for _k, _v in [
+    ("filter_df",           None),
+    ("filter_results",      {}),
+    ("data_source",         "database"),
+    ("filt_subset_name",    "my_subset"),
+    ("filt_kw_template",    "(none — custom keywords)"),
+    ("filt_kw_match",       "Any keyword (OR)"),
+    ("filt_kw_case",        False),
+    ("filt_kw_text",        ""),
+    ("filt_ipc_template",   "(none — custom prefixes)"),
+    ("filt_ipc_text",       ""),
+    ("filt_combine_mode",   "Keyword match OR IPC match (broader)"),
+]:
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
 
 # ============
 # Sidebar — stats & data source
@@ -262,10 +274,10 @@ with st.sidebar:
 # ============
 # Main area
 # ============
-st.title("Preliminary Filtering")
-st.caption(
-    "Apply keyword and IPC code filters to identify GHG-relevant patent subsets. "
-    "Export results or tag them back to the database for downstream classification."
+utils.page_header(
+    "Preliminary Filtering",
+    subtitle="Apply keyword and IPC/CPC code filters to carve named GHG-relevant subsets. Export or tag results for downstream classification.",
+    stage="Stage 2",
 )
 
 df: pd.DataFrame | None = st.session_state.get("filter_df")
@@ -285,7 +297,7 @@ st.subheader("Build a Filter")
 with st.form("filter_form"):
     filter_name = st.text_input(
         "Subset name",
-        value="my_subset",
+        key="filt_subset_name",
         help="Used as the CSV filename and the tag written back to the database.",
     )
 
@@ -297,26 +309,22 @@ with st.form("filter_form"):
         kw_template = st.selectbox(
             "Keyword template",
             options=["(none — custom keywords)"] + list(KEYWORD_TEMPLATES.keys()),
+            key="filt_kw_template",
         )
 
     with kw_mode_col:
         kw_match = st.selectbox(
             "Match mode",
             options=["Any keyword (OR)", "All keywords (AND)"],
-            index=0,
+            key="filt_kw_match",
         )
 
     with kw_case_col:
-        kw_case = st.checkbox("Case sensitive", value=False)
+        kw_case = st.checkbox("Case sensitive", key="filt_kw_case")
 
-    kw_default = (
-        ", ".join(KEYWORD_TEMPLATES[kw_template])
-        if kw_template != "(none — custom keywords)"
-        else ""
-    )
     kw_text = st.text_area(
         "Keywords (comma-separated)",
-        value=kw_default,
+        key="filt_kw_text",
         height=80,
         help="Separate multiple keywords with commas. Regex special characters are escaped automatically.",
     )
@@ -326,6 +334,7 @@ with st.form("filter_form"):
         "Search in columns",
         options=text_cols_available,
         default=[c for c in ["title", "abstract", "claims"] if c in text_cols_available],
+        key="filt_kw_cols",
     )
 
     st.markdown("#### IPC / CPC Code Filter")
@@ -335,17 +344,13 @@ with st.form("filter_form"):
         ipc_template = st.selectbox(
             "IPC template",
             options=["(none — custom prefixes)"] + list(IPC_TEMPLATES.keys()),
+            key="filt_ipc_template",
         )
 
-    ipc_default = (
-        ", ".join(IPC_TEMPLATES[ipc_template])
-        if ipc_template != "(none — custom prefixes)"
-        else ""
-    )
     with ipc_custom_col:
         ipc_text = st.text_input(
             "IPC/CPC prefixes (comma-separated)",
-            value=ipc_default,
+            key="filt_ipc_text",
             help="e.g.  Y02C, B01D53, C10L  — matches any ipc_codes field containing this prefix.",
         )
 
@@ -358,8 +363,8 @@ with st.form("filter_form"):
             "Keyword match only (ignore IPC)",
             "IPC match only (ignore keywords)",
         ],
-        index=0,
         horizontal=True,
+        key="filt_combine_mode",
     )
 
     submitted = st.form_submit_button("Apply Filter", type="primary")
@@ -368,7 +373,15 @@ with st.form("filter_form"):
 # Run the filter
 # ============
 if submitted:
-    if not filter_name.strip():
+    filter_name = st.session_state.get("filt_subset_name", "").strip()
+    kw_text     = st.session_state.get("filt_kw_text", "")
+    ipc_text    = st.session_state.get("filt_ipc_text", "")
+    kw_match    = st.session_state.get("filt_kw_match", "Any keyword (OR)")
+    kw_case     = st.session_state.get("filt_kw_case", False)
+    combine_mode = st.session_state.get("filt_combine_mode", "Keyword match OR IPC match (broader)")
+    kw_cols     = st.session_state.get("filt_kw_cols", [])
+
+    if not filter_name:
         st.error("Please enter a subset name.")
         st.stop()
 

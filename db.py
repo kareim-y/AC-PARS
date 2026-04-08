@@ -23,7 +23,7 @@ def get_connection() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Create the patents table if it does not exist."""
+    """Create the patents table if it does not exist, and migrate new columns."""
     with get_connection() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS patents (
@@ -35,6 +35,8 @@ def init_db() -> None:
                 applicant              TEXT,
                 inventors              TEXT,
                 ipc_codes              TEXT,
+                pct_number             TEXT,
+                pct_date               TEXT,
                 source                 TEXT,
                 abstract               TEXT,
                 description            TEXT,
@@ -44,10 +46,20 @@ def init_db() -> None:
                 sector                 TEXT,
                 summary                TEXT,
                 confidence             TEXT,
+                validated              INTEGER DEFAULT 0,
                 scraped_at             TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 classified_at          TIMESTAMP
             )
         """)
+        # Migrate existing databases that predate these columns
+        existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(patents)").fetchall()}
+        for col, definition in [
+            ("pct_number", "TEXT"),
+            ("pct_date",   "TEXT"),
+            ("validated",  "INTEGER DEFAULT 0"),
+        ]:
+            if col not in existing_cols:
+                conn.execute(f"ALTER TABLE patents ADD COLUMN {col} {definition}")
         conn.commit()
 
 
@@ -75,8 +87,9 @@ def insert_metadata(records: List[Dict[str, Any]], source: str = "USPTO") -> int
             conn.execute("""
                 INSERT INTO patents (
                     patent_id, title, filing_date, grant_date, status,
-                    applicant, inventors, ipc_codes, source, scraped_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    applicant, inventors, ipc_codes, pct_number, pct_date,
+                    source, scraped_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(patent_id) DO UPDATE SET
                     title        = COALESCE(excluded.title, patents.title),
                     filing_date  = COALESCE(excluded.filing_date, patents.filing_date),
@@ -85,6 +98,8 @@ def insert_metadata(records: List[Dict[str, Any]], source: str = "USPTO") -> int
                     applicant    = COALESCE(excluded.applicant, patents.applicant),
                     inventors    = COALESCE(excluded.inventors, patents.inventors),
                     ipc_codes    = COALESCE(excluded.ipc_codes, patents.ipc_codes),
+                    pct_number   = COALESCE(excluded.pct_number, patents.pct_number),
+                    pct_date     = COALESCE(excluded.pct_date, patents.pct_date),
                     source       = COALESCE(excluded.source, patents.source)
             """, (
                 str(patent_id),
@@ -95,6 +110,8 @@ def insert_metadata(records: List[Dict[str, Any]], source: str = "USPTO") -> int
                 meta.get("firstApplicantName") or rec.get("applicant"),
                 _serialize(meta.get("inventorBag") or rec.get("inventors")),
                 _serialize(meta.get("cpcClassificationBag") or rec.get("ipc_codes")),
+                meta.get("pctPublicationNumber") or rec.get("pct_number"),
+                meta.get("pctPublicationDate") or rec.get("pct_date"),
                 source,
                 datetime.utcnow().isoformat(),
             ))
@@ -133,6 +150,7 @@ def update_classification(
     sector: str,
     summary: str,
     confidence: str,
+    validated: bool = False,
 ) -> None:
     """Write AI classification results for a patent."""
     init_db()
@@ -140,11 +158,13 @@ def update_classification(
         conn.execute("""
             UPDATE patents
             SET ghg_type = ?, mitigation_mechanism = ?, sector = ?,
-                summary = ?, confidence = ?, classified_at = ?
+                summary = ?, confidence = ?, classified_at = ?,
+                validated = ?
             WHERE patent_id = ?
         """, (
             ghg_type, mitigation_mechanism, sector,
             summary, confidence, datetime.utcnow().isoformat(),
+            1 if validated else 0,
             patent_id,
         ))
         conn.commit()
@@ -189,7 +209,7 @@ def export_to_csv(path: Path) -> None:
 
 def import_from_csv(path: Path, source: str = "CIPO") -> int:
     """
-    Import a CSV (e.g., from cpo_mainv2.py) into the patents table.
+    Import a CSV (e.g., from cipo_scrapper.py) into the patents table.
     Column mapping is done by best-effort matching of common header names.
     """
     df = pd.read_csv(path, dtype=str).fillna("")
@@ -205,14 +225,15 @@ def import_from_csv(path: Path, source: str = "CIPO") -> int:
     records = []
     for _, row in df.iterrows():
         records.append({
-            "patent_id": get(row, "application_number", "patent_number", "application number"),
+            "patent_id": get(row, "patent_id", "application_number", "patent_number", "application number"),
             "title": get(row, "title", "invention_title"),
             "filing_date": get(row, "filing_date", "date_filed"),
             "grant_date": get(row, "grant_date", "date_published", "date published"),
             "status": get(row, "status"),
             "applicant": get(row, "applicant", "applicants"),
             "inventors": get(row, "inventors", "inventor"),
-            "ipc_codes": get(row, "ipc_codes", "ipc", "cpc"),
+            "ipc_codes": get(row, "ipc_codes", "ipc", "cpc", "international_patent_classification_(ipc)"),
+            "pct_number": get(row, "pct_number", "international_publication_number"),
             "abstract": get(row, "abstract"),
             "claims": get(row, "claims"),
         })
@@ -227,8 +248,9 @@ def import_from_csv(path: Path, source: str = "CIPO") -> int:
             conn.execute("""
                 INSERT INTO patents (
                     patent_id, title, filing_date, grant_date, status,
-                    applicant, inventors, ipc_codes, source, abstract, claims, scraped_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    applicant, inventors, ipc_codes, pct_number, source,
+                    abstract, claims, scraped_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(patent_id) DO UPDATE SET
                     title       = COALESCE(excluded.title, patents.title),
                     filing_date = COALESCE(excluded.filing_date, patents.filing_date),
@@ -237,12 +259,13 @@ def import_from_csv(path: Path, source: str = "CIPO") -> int:
                     applicant   = COALESCE(excluded.applicant, patents.applicant),
                     inventors   = COALESCE(excluded.inventors, patents.inventors),
                     ipc_codes   = COALESCE(excluded.ipc_codes, patents.ipc_codes),
+                    pct_number  = COALESCE(excluded.pct_number, patents.pct_number),
                     abstract    = COALESCE(excluded.abstract, patents.abstract),
                     claims      = COALESCE(excluded.claims, patents.claims)
             """, (
                 rec["patent_id"], rec["title"], rec["filing_date"], rec["grant_date"],
                 rec["status"], rec["applicant"], rec["inventors"], rec["ipc_codes"],
-                source, rec["abstract"], rec["claims"], now,
+                rec["pct_number"], source, rec["abstract"], rec["claims"], now,
             ))
             count += 1
         conn.commit()
