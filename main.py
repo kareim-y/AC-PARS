@@ -21,6 +21,7 @@ pg = st.navigation(
         st.Page(str(PAGES_DIR / "4_Database_Manager.py"),      title="4 · Database Manager"),
         st.Page(str(PAGES_DIR / "5_Filtering.py"),             title="5 · Filtering"),
         st.Page(str(PAGES_DIR / "6_AI_Classification.py"),     title="6 · AI Classification"),
+        st.Page(str(PAGES_DIR / "7_Trend_Analysis.py"),        title="7 · Trend Analysis"),
     ],
     position="sidebar",
 )

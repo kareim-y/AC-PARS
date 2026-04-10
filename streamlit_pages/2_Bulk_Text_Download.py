@@ -438,7 +438,7 @@ target_source = st.radio(
     [
         "Saved response JSON (from page 1)",
         "Current session results",
-        "Upload CSV",
+        "Metadata-only patents from database",
         "Enter manually",
     ],
     horizontal=True,
@@ -532,23 +532,61 @@ elif target_source == "Current session results":
     else:
         st.warning("No results in session. Run a metadata search on the USPTO Metadata Search page first.")
 
-# Upload CSV
-elif target_source == "Upload CSV":
-    uploaded = st.file_uploader("Upload CSV with application numbers", type=["csv"])
-    if uploaded:
-        df_csv = pd.read_csv(uploaded, dtype=str)
-        candidates = [c for c in df_csv.columns if "application" in c.lower() or "number" in c.lower()]
-        col_choice = st.selectbox(
-            "Application number column",
-            options=df_csv.columns.tolist(),
-            index=df_csv.columns.tolist().index(candidates[0]) if candidates else 0,
+# Metadata-only patents from database
+elif target_source == "Metadata-only patents from database":
+    with db.get_connection() as _conn:
+        _rows = _conn.execute("""
+            SELECT patent_id, filing_date, grant_date
+            FROM patents
+            WHERE source = 'USPTO'
+              AND (abstract IS NULL OR abstract = '')
+        """).fetchall()
+
+    if not _rows:
+        st.warning(
+            "No USPTO metadata-only patents found in the database. "
+            "Run a USPTO Metadata Search (page 1) first, then return here."
         )
-        for val in df_csv[col_choice].dropna():
-            s = str(val).strip()
-            target_ids.add(s)
-            target_ids.add(s.lstrip("0"))
-        st.success(f"Loaded **{len(target_ids)}** unique IDs from CSV.")
-        st.info("Date-based file targeting is not available for CSV uploads — use manual date range in Step 2.")
+    else:
+        st.success(
+            f"Found **{len(_rows)}** USPTO patent(s) in the database with no full text yet."
+        )
+
+        # Build target ID set
+        for _r in _rows:
+            _pid = str(_r["patent_id"]).strip()
+            target_ids.add(_pid)
+            target_ids.add(_pid.lstrip("0"))
+
+        # Derive target Thursdays from grant_date (preferred) or filing_date
+        _thursdays_set: Set[date] = set()
+        _no_date = 0
+        for _r in _rows:
+            _date_val = _r["grant_date"] or _r["filing_date"]
+            if _date_val:
+                try:
+                    _d = datetime.strptime(str(_date_val)[:10], "%Y-%m-%d").date()
+                    _thursdays_set.add(date_to_thursday(_d))
+                except ValueError:
+                    _no_date += 1
+            else:
+                _no_date += 1
+
+        if _thursdays_set:
+            st.session_state["bulk_target_thursdays"] = sorted(_thursdays_set)
+            date_field_used = "__db_metadata__"
+            st.caption(
+                f"Using **grant date / filing date** from the database to target weekly bulk files. "
+                f"{len(_thursdays_set)} unique publication week(s) identified."
+            )
+        else:
+            st.warning(
+                "No valid dates found in the database records — use manual date range in Step 2."
+            )
+        if _no_date:
+            st.caption(f"{_no_date} patent(s) had no date and were skipped for week targeting.")
+
+        st.info(f"**{len(target_ids) // 2}** unique application IDs loaded.")
 
 # Manual entry
 else:
@@ -574,10 +612,16 @@ st.divider()
 # Step 2: Identify bulk files
 st.subheader("Step 2 — Identify Weekly Bulk Files")
 
-if target_ids and date_field_used and loaded_records:
-    # Auto-derive target Thursdays from the loaded records
-    _, target_thursdays = extract_targets_from_records(loaded_records, date_field_used)
-    st.session_state["bulk_target_thursdays"] = target_thursdays
+if target_ids and date_field_used:
+    if date_field_used == "__db_metadata__":
+        # Thursdays already derived and stored in session state by the metadata-only branch
+        target_thursdays = st.session_state.get("bulk_target_thursdays", [])
+    elif loaded_records:
+        # Auto-derive target Thursdays from the loaded records
+        _, target_thursdays = extract_targets_from_records(loaded_records, date_field_used)
+        st.session_state["bulk_target_thursdays"] = target_thursdays
+    else:
+        target_thursdays = st.session_state.get("bulk_target_thursdays", [])
 
     n_unique = len(target_thursdays)
     if target_thursdays:

@@ -554,9 +554,14 @@ else:
     with cfg_col1:
         batch_scope = st.selectbox(
             "Patents to classify",
-            options=["Unclassified only", "All with full text", "Re-classify all"],
+            options=["Unclassified only", "All with full text and unclassified", "All with full text", "Re-classify all"],
             disabled=is_running and not is_paused,
-            help="'Unclassified only' skips patents that already have a ghg_type value.",
+            help=(
+                "'Unclassified only' — any patent not yet classified, with or without full text. "
+                "'All with full text and unclassified' — patents that have an abstract and are not yet classified. "
+                "'All with full text' — all patents with an abstract, including already-classified ones. "
+                "'Re-classify all' — every patent in the database, with or without full text."
+            ),
         )
     with cfg_col2:
         batch_delay = st.slider(
@@ -601,13 +606,20 @@ else:
     # ── Button handlers ─────────────────────────────────────────────────────
     if start_clicked:
         df_all = db.get_all()
+        has_text = df_all["abstract"].notna() & (df_all["abstract"] != "")
+        not_classified = df_all["ghg_type"].isna() | (df_all["ghg_type"] == "")
         if batch_scope == "Unclassified only":
-            mask = (
-                df_all["abstract"].notna() & (df_all["abstract"] != "") &
-                (df_all["ghg_type"].isna() | (df_all["ghg_type"] == ""))
-            )
+            # Any unclassified patent — with or without full text
+            mask = not_classified
+        elif batch_scope == "All with full text and unclassified":
+            # Must have full text (abstract) and not yet classified
+            mask = has_text & not_classified
+        elif batch_scope == "All with full text":
+            # All patents with an abstract, including already-classified ones
+            mask = has_text
         else:
-            mask = df_all["abstract"].notna() & (df_all["abstract"] != "")
+            # "Re-classify all" — every patent in the database, regardless of full text
+            mask = [True] * len(df_all)
         df_batch = df_all[mask][["patent_id", "title", "abstract", "claims"]]
         patent_data = df_batch.fillna("").to_dict("records")
         if int(batch_limit) > 0:

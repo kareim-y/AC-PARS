@@ -41,7 +41,7 @@ utils.page_header(
 st.markdown(
     """
 **Coded by:** Kareem Youssef &nbsp;-&nbsp;
-**Contributors:** Dr. Joule Bergerson Dr. Mostafa Farrokhabadi and Julia Yuan
+**Contributors:** Dr. Joule Bergerson, Dr. Mostafa Farrokhabadi and Julia Yuan
 """,
     unsafe_allow_html=True,
 )
@@ -73,6 +73,7 @@ Navigate between the pipeline stages using the **sidebar** on the left:
 | **4 - Database Manager** | Browse all patents with source, full-text, classified, and **validated** filters. Import from CIPO CSV, USPTO CSV, or USPTO JSON. Export the full database or a filtered view to CSV. |
 | **5 - Filtering** | Apply keyword and IPC/CPC code filters to carve the full dataset into named subsets (e.g. "Methane Mitigation", "Carbon Capture"). Filter definitions are saved as JSON for reproducibility. |
 | **6 - AI Classification** | Classify patents using OpenAI. **3B** previews a single patent. **3C** runs batch classification with pause/resume controls. **3D** lets you draw a random sample of classified patents, mark each as correct or incorrect, apply field-level corrections, and save results back to the database — setting a validated flag visible in the Database Manager. |
+| **7 - Trend Analysis** | Visualise the classified dataset with 7 charts: annual filing trend, GHG type distribution, mitigation mechanism breakdown, sector distribution, GHG × mechanism heatmap, top inventors, and USPTO vs CIPO comparison over time. Filter by source, year range, and subset tag. Download any chart as PNG or export the filtered dataset as CSV. |
 
 Start by running a **USPTO Metadata Search** (page 1) or an **Advanced CIPO Search** (page 3) to populate the database, then work through the pipeline stages in order.
 """

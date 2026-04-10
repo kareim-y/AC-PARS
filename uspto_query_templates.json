@@ -1,0 +1,74 @@
+{
+  "Y02C20/20": {
+    "q": "methane AND (oil and gas OR natural gas OR fugitive emission OR flaring OR venting OR leak detection OR LDAR OR wellhead OR coalbed OR coal mine OR pipeline OR compressor OR pneumatic OR blowdown OR vapor recovery OR plunger lift OR green completion) NOT (pharmaceutical OR dermatol* OR surgical OR therapeutic OR cosmetic OR tumor OR lesion)",
+    "filters_count": 2,
+    "range_filters_count": 1,
+    "sort_count": 1,
+    "fields_labels": [
+      "Invention Title",
+      "Application Number",
+      "Patent Number",
+      "Filing Date",
+      "Grant Date",
+      "First Inventor Name",
+      "Inventors",
+      "First Applicant",
+      "Application Status",
+      "CPC Classifications",
+      "Application Type",
+      "Publication Date",
+      "Publication Category",
+      "PCT Publication Number",
+      "PCT Publication Date"
+    ],
+    "offset": 0,
+    "limit": 25,
+    "filter_name_label_0": "Application Status",
+    "filter_values_multi_0": [
+      "Patented Case"
+    ],
+    "filter_name_label_1": "CPC Classification",
+    "filter_values_text_1": "Y02C20/20",
+    "range_field_label_0": "Grant Date",
+    "range_from_0": "2010-01-01",
+    "range_to_0": "2025-12-31",
+    "sort_field_label_0": "Filing Date",
+    "sort_order_0": "desc"
+  },
+  "Methane + 15 CPC": {
+    "q": "methane OR  fugitive emission OR flaring OR venting OR leak detection",
+    "filters_count": 2,
+    "range_filters_count": 1,
+    "sort_count": 1,
+    "fields_labels": [
+      "Invention Title",
+      "Application Number",
+      "Patent Number",
+      "Filing Date",
+      "Grant Date",
+      "First Inventor Name",
+      "Inventors",
+      "First Applicant",
+      "Application Status",
+      "CPC Classifications",
+      "Application Type",
+      "Publication Date",
+      "Publication Category",
+      "PCT Publication Number",
+      "PCT Publication Date"
+    ],
+    "offset": 0,
+    "limit": 25,
+    "filter_name_label_0": "Application Status",
+    "filter_values_multi_0": [
+      "Patented Case"
+    ],
+    "filter_name_label_1": "CPC Classification",
+    "filter_values_text_1": "Y02C20/20,Y02E20/00,Y02E20/10,Y02E20/12,Y02E20/14,Y02E20/16,Y02E20/18,Y02E20/30,Y02E20/32,Y02E20/34,Y02E20/36,Y02E50/10,Y02E50/30,Y02E60/00,Y02P10/143",
+    "range_field_label_0": "Grant Date",
+    "range_from_0": "2010-01-01",
+    "range_to_0": "2025-12-31",
+    "sort_field_label_0": "Filing Date",
+    "sort_order_0": "desc"
+  }
+}

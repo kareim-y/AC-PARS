@@ -18,18 +18,18 @@ While designed for GHG research, the pipeline is general-purpose and can be re-t
 
 ## Pipeline Status
 
-| Stage | Page | Status |
-|---|---|---|
-| 1A — USPTO Metadata Search | `1_USPTO_Metadata_Search` | Complete |
-| 1B — USPTO Bulk Full-Text Download | `2_Bulk_Text_Download` | Complete |
-| 1C — CIPO Advanced Search Scraper | `3_CIPO_Launcher` | Complete |
-| 1D — Database Manager | `4_Database_Manager` | Complete |
-| 2 — Preliminary Filtering | `5_Filtering` | Complete |
-| 3A — LLM Classification Setup | `6_AI_Classification` | Complete |
-| 3B — Single-Patent Classification Preview | `6_AI_Classification` | Complete |
-| 3C — Batch Classification | `6_AI_Classification` | Complete |
-| 3D — Validation & Correction | `6_AI_Classification` | Complete |
-| 4 — Trend Analysis & Visualisation | `7_Trend_Analysis` | Pending |
+| Stage                                     | Page                      | Status   |
+| ----------------------------------------- | ------------------------- | -------- |
+| 1A — USPTO Metadata Search                | `1_USPTO_Metadata_Search` | Complete |
+| 1B — USPTO Bulk Full-Text Download        | `2_Bulk_Text_Download`    | Complete |
+| 1C — CIPO Advanced Search Scraper         | `3_CIPO_Launcher`         | Complete |
+| 1D — Database Manager                     | `4_Database_Manager`      | Complete |
+| 2 — Preliminary Filtering                 | `5_Filtering`             | Complete |
+| 3A — LLM Classification Setup             | `6_AI_Classification`     | Complete |
+| 3B — Single-Patent Classification Preview | `6_AI_Classification`     | Complete |
+| 3C — Batch Classification                 | `6_AI_Classification`     | Complete |
+| 3D — Validation & Correction              | `6_AI_Classification`     | Complete |
+| 4 — Trend Analysis & Visualisation        | `7_Trend_Analysis`        | Complete |
 
 ---
 
@@ -54,7 +54,8 @@ UC-PARS/
 │   ├── 3_CIPO_Launcher.py         # Stage 1C — CIPO advanced scraper UI
 │   ├── 4_Database_Manager.py      # Stage 1D — DB browse / import / export
 │   ├── 5_Filtering.py             # Stage 2  — Keyword & IPC filtering
-│   └── 6_AI_Classification.py     # Stage 3  — OpenAI classification & validation
+│   ├── 6_AI_Classification.py     # Stage 3  — OpenAI classification & validation
+│   └── 7_Trend_Analysis.py        # Stage 4  — Trend charts & visualisation
 │
 ├── .streamlit/
 │   └── config.toml                # Streamlit theme (Carbon Black dark theme)
@@ -76,19 +77,23 @@ cd UC-PARS
 # Install dependencies
 pip install -r requirements.txt
 
-# Create a .env file for API keys
-# Add: USPTO_API_KEY=...  and  OPENAI_API_KEY=...
+# Create a file and name it '.env', this is where you store your API keys
+# for example, add:
+USPTO_API_KEY=...
+OPENAI_API_KEY=...
 ```
 
 ---
 
 ## Running the App
 
+# While in the UC-PARS folder, run:
+
 ```bash
 streamlit run main.py
 ```
 
-Then open `http://localhost:8501` in your browser.
+This should automatically open the App, if it doesn't, then enter `http://localhost:8501` in your browser.
 
 ---
 
@@ -205,43 +210,69 @@ Uses the OpenAI Chat Completions API to classify each patent by GHG type, mitiga
 
 ---
 
+### Stage 4 — Trend Analysis & Visualisation
+
+Visual exploration of the classified patent dataset. Sidebar filters (source, year range, subset tag, classified-only toggle) apply to all charts simultaneously.
+
+**4A — Summary Statistics** — headline metrics: total patents, with full text, classified, validated, source(s), filing year span
+
+**4B — Annual Filing Trend** — line chart of patent filings per year with amber fill
+
+**4C — GHG Type Distribution** — vertical bar chart of CO₂, CH₄, N₂O, HFC, etc. counts
+
+**4D — Mitigation Mechanism Breakdown** — horizontal bar chart: capture, avoidance, conversion, substitution, treatment, monitoring, other
+
+**4E — Sector Distribution** — vertical bar chart across oil & gas, agriculture, power generation, waste, industrial, transportation, other
+
+**4F — GHG × Mechanism Heatmap** — seaborn heatmap showing patent count at each GHG type / mitigation mechanism intersection
+
+**4G — Top Inventors** — horizontal bar chart of most prolific inventors; adjustable via a slider (5–30 names); parses both JSON and comma-separated inventor storage formats
+
+**4H — USPTO vs CIPO Over Time** — stacked area + line chart comparing annual filing volumes by source (amber = USPTO, teal = CIPO)
+
+Every chart has a **Download PNG** button. A **Download filtered patents as CSV** export is available at the bottom of the page.
+
+> **Dependencies:** `matplotlib>=3.8.0`, `seaborn>=0.13.0` (both included in `requirements.txt`)
+
+---
+
 ## Database Schema
 
 All patent data is stored in a single `patents` table in `patents.db`:
 
-| Column | Description |
-|---|---|
-| `patent_id` | Primary key — application number |
-| `title` | Patent title |
-| `filing_date` | Filing date (YYYY-MM-DD) |
-| `grant_date` | Grant / publication date (YYYY-MM-DD) |
-| `status` | Application status |
-| `applicant` | First applicant name |
-| `inventors` | Inventor list (JSON) |
-| `ipc_codes` | IPC/CPC classification codes (JSON) |
-| `pct_number` | PCT publication number |
-| `pct_date` | PCT publication date |
-| `source` | `"USPTO"` or `"CIPO"` |
-| `abstract` | Patent abstract text |
-| `description` | Patent description text |
-| `claims` | Patent claims text |
-| `ghg_type` | AI classification — GHG type |
-| `mitigation_mechanism` | AI classification — mitigation approach |
-| `sector` | AI classification — industry sector |
-| `summary` | AI classification — plain-English summary |
-| `confidence` | AI classification — confidence level |
-| `validated` | `1` if reviewed and saved in Stage 3D, else `0` |
-| `scraped_at` | Timestamp when record was inserted |
-| `classified_at` | Timestamp when AI classification was written |
+| Column                 | Description                                     |
+| ---------------------- | ----------------------------------------------- |
+| `patent_id`            | Primary key — application number                |
+| `title`                | Patent title                                    |
+| `filing_date`          | Filing date (YYYY-MM-DD)                        |
+| `grant_date`           | Grant / publication date (YYYY-MM-DD)           |
+| `status`               | Application status                              |
+| `applicant`            | First applicant name                            |
+| `inventors`            | Inventor list (JSON)                            |
+| `ipc_codes`            | IPC/CPC classification codes (JSON)             |
+| `pct_number`           | PCT publication number                          |
+| `pct_date`             | PCT publication date                            |
+| `source`               | `"USPTO"` or `"CIPO"`                           |
+| `abstract`             | Patent abstract text                            |
+| `description`          | Patent description text                         |
+| `claims`               | Patent claims text                              |
+| `ghg_type`             | AI classification — GHG type                    |
+| `mitigation_mechanism` | AI classification — mitigation approach         |
+| `sector`               | AI classification — industry sector             |
+| `summary`              | AI classification — plain-English summary       |
+| `confidence`           | AI classification — confidence level            |
+| `validated`            | `1` if reviewed and saved in Stage 3D, else `0` |
+| `scraped_at`           | Timestamp when record was inserted              |
+| `classified_at`        | Timestamp when AI classification was written    |
 
 ---
 
 ## Environment Variables
 
-| Variable | Required | Description |
-|---|---|---|
-| `OPENAI_API_KEY` | For Stage 3 | OpenAI API key |
-| `USPTO_API_KEY` | For Stage 1A | USPTO Open Data Portal API key |
+| Variable         | Required     | Description                    |
+| ---------------- | ------------ | ------------------------------ |
+| `OPENAI_API_KEY` | For Stage 3  | OpenAI API key                 |
+| `USPTO_API_KEY`  | For Stage 1A | USPTO Open Data Portal API key |
 
 Store both in a `.env` file in the project root — `python-dotenv` loads it automatically on startup. The `.env` file is excluded from version control via `.gitignore`.
 
@@ -249,12 +280,12 @@ Store both in a `.env` file in the project root — `python-dotenv` loads it aut
 
 ## Key GHG IPC/CPC Codes
 
-| Code | Description |
-|---|---|
-| `Y02C` | Capture, storage, sequestration or disposal of greenhouse gases |
-| `Y02E` | Reduction of greenhouse gas emissions in energy generation |
-| `B01D53` | Gas separation; gas treatment |
-| `C10L` | Fuels; fuel additives; gas purification |
+| Code     | Description                                                     |
+| -------- | --------------------------------------------------------------- |
+| `Y02C`   | Capture, storage, sequestration or disposal of greenhouse gases |
+| `Y02E`   | Reduction of greenhouse gas emissions in energy generation      |
+| `B01D53` | Gas separation; gas treatment                                   |
+| `C10L`   | Fuels; fuel additives; gas purification                         |
 
 ---
 

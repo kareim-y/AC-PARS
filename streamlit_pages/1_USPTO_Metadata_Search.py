@@ -102,14 +102,22 @@ FILTER_VALUE_SUGGESTIONS: Dict[str, List[str]] = {
     ],
 }
 
-# Pre-built GHG query templates
-GHG_TEMPLATES: Dict[str, Optional[str]] = {
-    "Custom": None,
-    "Methane Reduction": "methane reduction OR methane abatement OR methane mitigation",
-    "Carbon Capture": "carbon capture OR CO2 capture OR carbon sequestration",
-    "Fugitive Emissions": "fugitive emissions OR leak detection OR LDAR",
-    "GHG General": "greenhouse gas OR GHG mitigation OR emission reduction",
-}
+TEMPLATES_FILE = Path(__file__).resolve().parents[1] / "uspto_query_templates.json"
+
+
+def _load_templates() -> Dict[str, Any]:
+    if TEMPLATES_FILE.exists():
+        try:
+            return json.loads(TEMPLATES_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _save_templates(templates: Dict[str, Any]) -> None:
+    TEMPLATES_FILE.write_text(
+        json.dumps(templates, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
 
 
 # ========
@@ -184,7 +192,6 @@ def init_session_state() -> None:
         "last_results": None,
         "last_total": 0,
         "last_results_saved": False,
-        "ghg_template": "Custom",
         "api_key": os.getenv("USPTO_API_KEY", ""),
         "endpoint": DEFAULT_ENDPOINT,
         "timeout_seconds": 60,
@@ -284,6 +291,88 @@ def build_payload(offset: int = 0) -> Dict[str, Any]:
     return payload
 
 
+CPC_FIELD = "applicationMetaData.cpcClassificationBag"
+
+
+def _get_cpc_splits() -> tuple:
+    """If a CPC Classification filter has multiple comma-separated values,
+    return (filter_index, [codes]). Otherwise return (-1, [])."""
+    for i in range(st.session_state.get("filters_count", 0)):
+        label = st.session_state.get(f"filter_name_label_{i}", "")
+        if label == "CPC Classification":
+            raw = st.session_state.get(f"filter_values_text_{i}", "").strip()
+            codes = [c.strip() for c in raw.split(",") if c.strip()]
+            if len(codes) > 1:
+                return i, codes
+    return -1, []
+
+
+def _build_payload_single_cpc(cpc_code: str, offset: int = 0) -> Dict[str, Any]:
+    """Build a payload identical to build_payload() but with the CPC filter
+    replaced by a single value (used for per-code runs)."""
+    base = build_payload(offset=offset)
+    for f in base["filters"]:
+        if f.get("name") == CPC_FIELD:
+            f["value"] = [cpc_code]
+            break
+    return base
+
+
+def _fetch_paginated(
+    payload_fn,
+    headers: Dict[str, str],
+    endpoint: str,
+    page_limit: int,
+    max_rec: int,
+    timeout_seconds: int,
+    progress_bar,
+    progress_prefix: str = "",
+) -> tuple:
+    """
+    Run a paginated USPTO search using payload_fn(offset) -> dict.
+    Returns (records: list, total_available: int, error: str | None).
+    """
+    all_records: List[Dict[str, Any]] = []
+    total_available = 0
+    current_offset = int(st.session_state.get("offset", 0))
+    page_num = 0
+
+    while True:
+        page_num += 1
+        payload = payload_fn(current_offset)
+        try:
+            resp = post_to_uspto(endpoint, payload, headers, timeout_seconds)
+        except requests.RequestException as exc:
+            return all_records, total_available, str(exc)
+
+        if not resp.ok:
+            return all_records, total_available, f"HTTP {resp.status_code}: {resp.text[:300]}"
+
+        try:
+            rj = resp.json()
+        except ValueError:
+            return all_records, total_available, "Non-JSON response from API."
+
+        records = extract_records(rj)
+        if page_num == 1:
+            total_available = extract_total(rj)
+
+        all_records.extend(records)
+        current_offset += len(records)
+
+        pct = min(len(all_records) / max_rec, 0.99) if max_rec else 0.5
+        progress_bar.progress(
+            pct,
+            text=f"{progress_prefix}Page {page_num} — {len(all_records)} records...",
+        )
+
+        if len(records) < page_limit or len(all_records) >= max_rec:
+            break
+        time.sleep(1)
+
+    return all_records, total_available, None
+
+
 def post_to_uspto(
     endpoint: str,
     payload: Dict[str, Any],
@@ -363,33 +452,37 @@ with st.sidebar:
     )
 
     st.markdown("---")
-    st.markdown("### GHG Query Templates")
-    template_choice = st.selectbox(
-        "Load Template",
-        options=list(GHG_TEMPLATES.keys()),
-        key="ghg_template",
-    )
-    if template_choice != "Custom" and st.button("Apply Template"):
-        q_val = GHG_TEMPLATES[template_choice]
-        if q_val:
-            st.session_state["q"] = q_val
-            st.rerun()
 
-    st.markdown("---")
+    # Saved templates — load section
+    _templates = _load_templates()
+    if _templates:
+        st.markdown("### Saved Templates")
+        selected_tpl = st.selectbox(
+            "Load template",
+            options=list(_templates.keys()),
+            key="load_template_select",
+            label_visibility="collapsed",
+        )
+        tpl_col1, tpl_col2 = st.columns(2)
+        with tpl_col1:
+            if st.button("Load", key="load_template_btn"):
+                tpl = _templates[selected_tpl]
+                for k, v in tpl.items():
+                    st.session_state[k] = v
+                st.rerun()
+        with tpl_col2:
+            if st.button("Delete", key="delete_template_btn"):
+                del _templates[selected_tpl]
+                _save_templates(_templates)
+                st.rerun()
+        st.markdown("---")
+
     st.markdown("### Authentication")
     api_key = st.text_input(
         "USPTO API Key",
         type="password",
         key="api_key",
         help="Required as of ~March 2026. Register free at developer.uspto.gov. Shared with the Bulk Download page.",
-    )
-
-    st.markdown("### Additional Headers (optional)")
-    extra_headers_text = st.text_area(
-        "Headers JSON",
-        height=80,
-        key="extra_headers_text",
-        help='Extra headers as JSON, e.g. {"X-Custom-Header": "value"}',
     )
 
     # Payload preview (collapsed by default)
@@ -601,163 +694,173 @@ st.selectbox("Format", options=["json"], key="format")
 st.divider()
 
 # ======
-# Run Search
+# Run Search  +  Save as Template
 # ======
-run_request = st.button("Run USPTO Search", type="primary")
+run_col, save_col, spacer_col = st.columns([2, 2, 4])
+with run_col:
+    run_request = st.button("Run USPTO Search", type="primary")
+with save_col:
+    save_tpl_clicked = st.button("Save as Template", key="save_template_btn")
+
+if save_tpl_clicked:
+    tpl_name = st.session_state.get("q", "").strip()[:40] or "Unnamed"
+    # Snapshot the current form state (query, filters, range filters, sort, fields, pagination)
+    snapshot: Dict[str, Any] = {"q": st.session_state.get("q", "")}
+    for k in (
+        "filters_count", "range_filters_count", "sort_count",
+        "fields_labels", "offset", "limit",
+    ):
+        snapshot[k] = st.session_state.get(k)
+    for i in range(st.session_state.get("filters_count", 0)):
+        for suffix in (f"filter_name_label_{i}", f"filter_name_custom_{i}",
+                       f"filter_values_multi_{i}", f"filter_values_text_{i}"):
+            if suffix in st.session_state:
+                snapshot[suffix] = st.session_state[suffix]
+    for i in range(st.session_state.get("range_filters_count", 0)):
+        for suffix in (f"range_field_label_{i}", f"range_field_custom_{i}",
+                       f"range_from_{i}", f"range_to_{i}"):
+            if suffix in st.session_state:
+                snapshot[suffix] = st.session_state[suffix]
+    for i in range(st.session_state.get("sort_count", 0)):
+        for suffix in (f"sort_field_label_{i}", f"sort_field_custom_{i}", f"sort_order_{i}"):
+            if suffix in st.session_state:
+                snapshot[suffix] = st.session_state[suffix]
+
+    # Prompt for a name via a text input that appears inline
+    st.session_state["_pending_template"] = snapshot
+    st.session_state["_pending_template_default_name"] = tpl_name
+
+if st.session_state.get("_pending_template"):
+    with st.form("save_template_form"):
+        tpl_name_input = st.text_input(
+            "Template name",
+            value=st.session_state.get("_pending_template_default_name", ""),
+            placeholder="e.g. Methane Reduction 2024",
+        )
+        submitted = st.form_submit_button("Confirm Save")
+        if submitted and tpl_name_input.strip():
+            templates = _load_templates()
+            templates[tpl_name_input.strip()] = st.session_state["_pending_template"]
+            _save_templates(templates)
+            st.session_state.pop("_pending_template", None)
+            st.session_state.pop("_pending_template_default_name", None)
+            st.success(f"Template **{tpl_name_input.strip()}** saved.")
+            st.rerun()
 
 if run_request:
-    headers = build_headers(extra_headers_text, api_key=api_key)
-    stamp = now_stamp()
-    initial_payload = build_payload(offset=int(st.session_state.get("offset", 0)))
-
-    payload_path = SAVE_DIR / f"{stamp}_payload.json"
-    save_json_file(initial_payload, payload_path)
-
-    all_records: List[Dict[str, Any]] = []
-    total_available = 0
+    headers   = build_headers("{}", api_key=api_key)
+    stamp     = now_stamp()
     page_limit = int(st.session_state.get("limit", 25))
-    max_rec = int(max_results)
-    current_offset = int(st.session_state.get("offset", 0))
-    fetch_error: Optional[str] = None
+    max_rec    = int(max_results)
+    timeout_s  = int(timeout_seconds)
 
-    progress_bar = st.progress(0, text="Sending request...")
-    status_text = st.empty()
+    save_json_file(build_payload(), SAVE_DIR / f"{stamp}_payload.json")
 
-    try:
-        # First request
-        payload = build_payload(offset=current_offset)
-        response = post_to_uspto(
-            endpoint=endpoint,
-            payload=payload,
-            headers=headers,
-            timeout_seconds=int(timeout_seconds),
+    progress_bar = st.progress(0, text="Sending request…")
+
+    cpc_filter_idx, cpc_codes = _get_cpc_splits()
+    all_records: List[Dict[str, Any]] = []
+    per_cpc_counts: Dict[str, int] = {}
+
+    if cpc_codes:
+        # ── Multi-CPC mode: one run per code ──────────────────────────────
+        st.info(
+            f"**{len(cpc_codes)} CPC codes detected** — running a separate search "
+            f"for each: `{'`, `'.join(cpc_codes)}`"
         )
+        seen_ids: set = set()
 
-        meta = {
-            "timestamp": stamp,
-            "endpoint": endpoint,
-            "status_code": response.status_code,
-            "ok": response.ok,
-            "headers_sent": {k: v for k, v in headers.items() if k != "X-Api-Key"},
-            "response_headers": dict(response.headers),
-        }
-        meta_path = SAVE_DIR / f"{stamp}_meta.json"
-        save_json_file(meta, meta_path)
+        for idx, code in enumerate(cpc_codes):
+            progress_bar.progress(
+                idx / len(cpc_codes),
+                text=f"Running CPC {code} ({idx + 1}/{len(cpc_codes)})…",
+            )
+            records, _, err = _fetch_paginated(
+                payload_fn=lambda off, c=code: _build_payload_single_cpc(c, offset=off),
+                headers=headers,
+                endpoint=endpoint,
+                page_limit=page_limit,
+                max_rec=max_rec,
+                timeout_seconds=timeout_s,
+                progress_bar=progress_bar,
+                progress_prefix=f"[{code}] ",
+            )
+            if err:
+                st.warning(f"CPC `{code}` — search error: {err}")
+            # Deduplicate by applicationNumberText
+            new_records = []
+            for rec in records:
+                pid = rec.get("applicationNumberText") or rec.get("patent_id") or id(rec)
+                if pid not in seen_ids:
+                    seen_ids.add(pid)
+                    new_records.append(rec)
+            per_cpc_counts[code] = len(new_records)
+            all_records.extend(new_records)
 
-        if not response.ok:
-            st.error(f"HTTP {response.status_code}: {response.text[:500]}")
-        else:
-            try:
-                response_json = response.json()
-            except ValueError:
-                response_json = None
+        progress_bar.progress(1.0, text="All CPC runs complete.")
 
-            if response_json is None:
-                st.warning("Response was not valid JSON.")
-                st.text_area("Raw Response", response.text, height=200)
+        # Per-code breakdown
+        st.markdown("**Results per CPC code (unique patents after deduplication):**")
+        cols = st.columns(len(cpc_codes))
+        for col, (code, cnt) in zip(cols, per_cpc_counts.items()):
+            col.metric(f"`{code}`", cnt)
+
+    else:
+        # ── Standard single run ───────────────────────────────────────────
+        records, total_available, err = _fetch_paginated(
+            payload_fn=build_payload,
+            headers=headers,
+            endpoint=endpoint,
+            page_limit=page_limit,
+            max_rec=max_rec,
+            timeout_seconds=timeout_s,
+            progress_bar=progress_bar,
+        )
+        if err:
+            progress_bar.empty()
+            st.error(err)
+            st.stop()
+        all_records = records
+        progress_bar.progress(1.0, text="Done.")
+        total_str = f" of {total_available} available" if total_available else ""
+        st.success(f"Retrieved **{len(all_records)}** records{total_str}.")
+
+    # ── Save & display results ─────────────────────────────────────────────
+    if all_records:
+        consolidated = {"fetched": len(all_records), "records": all_records}
+        response_path = SAVE_DIR / f"{stamp}_response.json"
+        save_json_file(consolidated, response_path)
+        st.session_state["last_results"] = all_records
+        st.session_state["last_total"]   = len(all_records)
+        st.session_state["last_results_saved"] = False
+
+        df = flatten_results(all_records)
+        st.subheader("Results Preview")
+        st.dataframe(df, use_container_width=True)
+
+        act_col1, act_col2 = st.columns(2)
+        with act_col1:
+            st.download_button(
+                "Download Results as CSV",
+                data=df.to_csv(index=False).encode("utf-8"),
+                file_name=f"{stamp}_results.csv",
+                mime="text/csv",
+            )
+        with act_col2:
+            if st.session_state.get("last_results_saved"):
+                st.success("Saved to database.")
             else:
-                records = extract_records(response_json)
-                total_available = extract_total(response_json)  # may be 0 if API doesn't return it
-                all_records.extend(records)
-                current_offset += len(records)
-                page_num = 1
-
-                progress_bar.progress(
-                    0.1,
-                    text=f"Page {page_num} — {len(all_records)} records retrieved...",
-                )
-
-                # Paginate: continue while the page was full AND we're under the cap
-                # (USPTO /search/download doesn't return a total count, so we infer
-                #  "more pages exist" by whether the last page was a full page)
-                while len(records) == page_limit and len(all_records) < max_rec:
-                    time.sleep(1)  # rate limit
-                    page_num += 1
-                    next_payload = build_payload(offset=current_offset)
-                    next_response = post_to_uspto(
-                        endpoint=endpoint,
-                        payload=next_payload,
-                        headers=headers,
-                        timeout_seconds=int(timeout_seconds),
-                    )
-                    if not next_response.ok:
-                        status_text.warning(
-                            f"Pagination stopped at page {page_num}: HTTP {next_response.status_code}"
-                        )
-                        break
+                if st.button("Save Metadata to Database", type="primary", key="save_db_fresh"):
                     try:
-                        next_json = next_response.json()
-                    except ValueError:
-                        status_text.warning("Non-JSON response during pagination, stopping.")
-                        break
-
-                    records = extract_records(next_json)
-                    if not records:
-                        break
-                    all_records.extend(records)
-                    current_offset += len(records)
-
-                    progress_bar.progress(
-                        min(len(all_records) / max_rec, 0.99),
-                        text=f"Page {page_num} — {len(all_records)} records retrieved...",
-                    )
-
-                progress_bar.progress(1.0, text="Done.")
-
-                # Save consolidated response
-                consolidated = {
-                    "totalAvailable": total_available,
-                    "fetched": len(all_records),
-                    "records": all_records,
-                }
-                response_path = SAVE_DIR / f"{stamp}_response.json"
-                save_json_file(consolidated, response_path)
-                st.session_state["last_results"] = all_records
-                st.session_state["last_total"] = total_available
-                st.session_state["last_results_saved"] = False
-
-                total_str = f" of {total_available} available" if total_available else ""
-                st.success(
-                    f"Retrieved {len(all_records)} records{total_str}. "
-                    f"Saved to `{response_path.name}`."
-                )
-
-                # DataFrame preview
-                if all_records:
-                    df = flatten_results(all_records)
-                    st.subheader("Results Preview")
-                    st.dataframe(df, use_container_width=True)
-
-                    act_col1, act_col2 = st.columns(2)
-
-                    with act_col1:
-                        csv_bytes = df.to_csv(index=False).encode("utf-8")
-                        st.download_button(
-                            "Download Results as CSV",
-                            data=csv_bytes,
-                            file_name=f"{stamp}_results.csv",
-                            mime="text/csv",
-                        )
-
-                    with act_col2:
-                        if st.session_state.get("last_results_saved"):
-                            st.success(f"Saved to database.")
-                        else:
-                            if st.button("Save Metadata to Database", type="primary", key="save_db_fresh"):
-                                try:
-                                    db.init_db()
-                                    n = db.insert_metadata(all_records, source="USPTO")
-                                    st.session_state["last_results_saved"] = True
-                                    st.success(f"Saved **{n}** patent records to the database.")
-                                    st.rerun()
-                                except Exception as exc:
-                                    st.error(f"Database write failed: {exc}")
-                else:
-                    st.info("No records returned. Try adjusting your query or filters.")
-
-    except requests.RequestException as e:
-        progress_bar.empty()
-        st.error(f"Request failed: {e}")
+                        db.init_db()
+                        n = db.insert_metadata(all_records, source="USPTO")
+                        st.session_state["last_results_saved"] = True
+                        st.success(f"Saved **{n}** patent records to the database.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Database write failed: {exc}")
+    else:
+        st.info("No records returned. Try adjusting your query or filters.")
 
 # Show previous results if available
 elif st.session_state.get("last_results"):
